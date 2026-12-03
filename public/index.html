@@ -25,7 +25,7 @@
     <div class="layout">
       <section class="arena panel" aria-label="Кликер">
         <div class="arena-top">
-          <div class="personal-score"><div class="eyebrow">Личный баланс</div><div class="score"><strong id="my-total">—</strong><span> / 100 🐬</span></div></div>
+          <div class="personal-score"><div class="eyebrow">Личный баланс</div><div class="score"><strong id="my-total">—</strong><span aria-hidden="true">🐬</span></div></div>
           <div id="status" class="status" hidden>
             <div class="status-title"><span id="status-icon" aria-hidden="true"></span><strong id="status-name"></strong></div>
             <p id="status-next" class="status-next"></p>
@@ -64,6 +64,43 @@
         <div class="daily-count"><strong id="daily-left"></strong><span id="daily-max"></span></div>
         <progress id="daily-meter" value="0" aria-label="Оставшиеся клики на сегодня"></progress>
         <p id="reset-time">Запас обновляется раз в 24 часа.</p>
+        <div class="click-reset">
+          <div class="burpee-count"><span><span aria-hidden="true">💪</span> Личные берпи</span><strong id="burpee-total">0</strong></div>
+          <p id="burpee-hint">Начисленные берпи нужно обязательно выполнить самому. Они не входят в общий зачёт.</p>
+          <button type="button" class="quiet" id="click-reset" aria-describedby="burpee-hint reset-stock" disabled>Сбросить запас</button>
+          <p id="reset-stock"></p>
+          <p id="click-reset-result" role="status" hidden></p>
+        </div>
+      </section>
+
+      <section id="duel" class="panel side-panel" aria-labelledby="duel-title">
+        <div class="panel-heading"><div class="section-icon peach" aria-hidden="true">⚔</div><h2 id="duel-title">Кинуть ласту</h2></div>
+        <details class="duel-rules">
+          <summary>Правила дуэли</summary>
+          <p>Камень бьёт ножницы, ножницы режут бумагу, бумага накрывает камень. Ходы видны, когда сыграли оба. Ничья не даёт очков. Первый до двух побед выигрывает, проигравшему начисляется 1 щелбан.</p>
+          <p>Одна открытая дуэль на игрока. До 3 исходящих вызовов за час и минута между вызовами одной пары. На принятие есть 10 минут, на матч — 30 минут.</p>
+        </details>
+        <p id="duel-guest">Войди, чтобы бросить вызов другому игроку.</p>
+        <div id="duel-profile" class="duel-profile" hidden><span><span aria-hidden="true">🤏</span> Твои щелбаны</span><strong id="flick-total">0</strong></div>
+        <p id="duel-status" aria-live="polite" hidden></p>
+        <p id="duel-round" class="duel-round" hidden></p>
+        <form id="duel-invite" hidden>
+          <label for="duel-opponent">Соперник</label>
+          <select id="duel-opponent" required><option value="">Выбери игрока</option></select>
+          <button type="submit" class="primary" disabled>Бросить вызов</button>
+        </form>
+        <div id="duel-reply" class="duel-actions" hidden>
+          <button type="button" class="primary" data-duel-action="accept">Принять</button>
+          <button type="button" class="quiet" data-duel-action="decline">Отклонить</button>
+        </div>
+        <button id="duel-cancel" type="button" class="quiet" data-duel-action="cancel" hidden>Отозвать вызов</button>
+        <div id="duel-moves" class="duel-actions duel-moves" hidden>
+          <button type="button" class="quiet" data-duel-action="move" data-move="rock">🪨 Камень</button>
+          <button type="button" class="quiet" data-duel-action="move" data-move="scissors">✂️ Ножницы</button>
+          <button type="button" class="quiet" data-duel-action="move" data-move="paper">📄 Бумага</button>
+        </div>
+        <p id="duel-last" class="duel-round" hidden></p>
+        <p id="duel-feedback" class="feedback" role="status" hidden></p>
       </section>
 
       <section id="roulette" class="panel side-panel" aria-labelledby="roulette-title">
@@ -100,7 +137,7 @@
       </section>
     </div>
 
-    <footer><span aria-hidden="true">♒</span><p>20 кликов за 1 дельфинчика<span class="dot"> · </span>До 20 дельфинчиков в день за клики</p></footer>
+    <footer><span aria-hidden="true">♒</span><p>20 кликов за 1 дельфинчика<span class="dot"> · </span>400 кликов в одном запасе</p></footer>
     <p id="game-feedback" class="feedback global-feedback" role="status" hidden></p>
   </main>
 

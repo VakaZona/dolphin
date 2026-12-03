@@ -13,6 +13,7 @@ const titles = [
 
 const titleFor = (dolphins) => titles.findLast(({ from }) => dolphins >= from);
 const colorNames = { red: 'Красное', black: 'Чёрное', zero: 'Зеро' };
+const moveNames = { rock: 'камень', scissors: 'ножницы', paper: 'бумага' };
 const authForm = $('entry-form');
 const nameInput = $('name');
 const pinInput = $('pin');
@@ -32,7 +33,11 @@ let authVersion = 0;
 let stateVersion = 0;
 let spinning = false;
 let wager;
+let resetting = false;
+let resetId;
 let wheelTurn = 0;
+let dueling = false;
+let duelTargets = '';
 
 async function request(path, data) {
   const options = data === undefined ? {} : {
@@ -74,7 +79,7 @@ function renderTeam() {
   $('board-empty').textContent = 'Пока нет игроков.';
   $('board-empty').hidden = leaderboard.length > 0;
   $('leaderboard').hidden = leaderboard.length === 0;
-  const rows = leaderboard.map(({ name, dolphins, rank, self }) => {
+  const rows = leaderboard.map(({ name, dolphins, burpees, flicks, rank, self }) => {
     const row = document.createElement('li');
     const ownRow = Boolean(state && self);
     row.classList.toggle('self', ownRow);
@@ -91,7 +96,28 @@ function renderTeam() {
     const score = document.createElement('strong');
     score.className = 'player-score';
     score.textContent = number.format(dolphins) + ' 🐬';
-    row.append(place, identity, score);
+    const reps = document.createElement('small');
+    reps.className = 'player-burpees';
+    reps.title = 'Личные берпи';
+    reps.textContent = number.format(burpees) + ' ';
+    const icon = document.createElement('span');
+    icon.setAttribute('role', 'img');
+    icon.setAttribute('aria-label', 'берпи');
+    icon.textContent = '💪';
+    reps.append(icon);
+    const flickCount = document.createElement('small');
+    flickCount.className = 'player-flicks';
+    flickCount.title = 'Щелбаны';
+    flickCount.textContent = number.format(flicks) + ' ';
+    const flickIcon = document.createElement('span');
+    flickIcon.setAttribute('role', 'img');
+    flickIcon.setAttribute('aria-label', 'щелбаны');
+    flickIcon.textContent = '🤏';
+    flickCount.append(flickIcon);
+    const totals = document.createElement('span');
+    totals.className = 'player-totals';
+    totals.append(score, reps, flickCount);
+    row.append(place, identity, totals);
     return row;
   });
   $('leaderboard').replaceChildren(...rows);
@@ -152,6 +178,8 @@ function render() {
   for (const id of ['account', 'daily', 'status']) $(id).hidden = !signedIn;
   for (const id of ['entry', 'guest-label']) $(id).hidden = signedIn;
   renderRoulette();
+  renderClickReset();
+  renderDuel();
   if (!state) {
     $('my-total').textContent = '—';
     $('click-progress').textContent = '0 / 20';
@@ -179,7 +207,7 @@ function render() {
   $('arena-message').textContent = state.remaining === 0
     ? 'Запас кликов на сегодня исчерпан'
     : left === 0 ? 'Сохраняем последние клики…' : 'Нажимай на дельфина';
-  $('dolphin').setAttribute('aria-disabled', String(state.remaining === 0 || leaving || spinning));
+  $('dolphin').setAttribute('aria-disabled', String(state.remaining === 0 || leaving || spinning || resetting || dueling));
   showClock();
 }
 
@@ -203,7 +231,10 @@ function showGuest() {
   pending = 0;
   batch = undefined;
   wager = undefined;
+  resetId = undefined;
   feedback('roulette-result', '');
+  feedback('click-reset-result', '');
+  feedback('duel-feedback', '');
   wheelTurn = 0;
   $('roulette-wheel').style.transform = '';
   clearTimeout(timer);
@@ -214,18 +245,18 @@ function showGuest() {
 }
 
 async function refresh() {
-  if (sending || pending || batch || leaving || spinning || dialog.open || polling) return;
+  if (sending || pending || batch || leaving || spinning || resetting || dueling || dialog.open || polling) return;
   polling = true;
   const version = authVersion;
   const revision = stateVersion;
   try {
     const data = await request('state');
-    if (version === authVersion && revision === stateVersion && !sending && !pending && !batch && !leaving && !spinning) {
+    if (version === authVersion && revision === stateVersion && !sending && !pending && !batch && !leaving && !spinning && !resetting && !dueling) {
       applyState(data);
       feedback('game-feedback', '');
     }
   } catch (error) {
-    if (version !== authVersion || revision !== stateVersion || spinning) return;
+    if (version !== authVersion || revision !== stateVersion || spinning || resetting || dueling) return;
     if (!leaving) feedback('game-feedback', 'Не удалось обновить игру. Повторим автоматически.');
   } finally {
     polling = false;
@@ -275,6 +306,8 @@ async function flush() {
   } finally {
     sending = false;
     renderRoulette();
+    renderClickReset();
+    renderDuel();
     if (pending || batch) scheduleFlush(delay);
   }
 }
@@ -298,12 +331,145 @@ function renderRoulette() {
   betInput.max = balance;
   if (!wager && balance >= 1 && betInput.valueAsNumber > balance) betInput.value = balance;
   for (const input of $('roulette-options').querySelectorAll('input')) input.disabled = Boolean(wager);
-  $('roulette-submit').disabled = spinning || leaving || sending || pending > 0 || Boolean(batch) || (!wager && locked);
+  $('roulette-submit').disabled = spinning || resetting || dueling || leaving || sending || pending > 0 || Boolean(batch) || (!wager && locked);
   $('roulette-submit').textContent = spinning ? 'Крутим…' : wager ? 'Проверить ставку' : 'Крутить';
   $('roulette-hint').textContent = locked
     ? `Для вращения нужно от ${minimum} 🐬 на личном балансе.`
     : `На ставку доступно ${number.format(balance)} 🐬. Выплата включает ставку.`;
 }
+
+function renderClickReset() {
+  if (!state) return;
+  const { remaining, limit, cost } = state.clickResets;
+  const full = state.remaining === state.dailyClicks;
+  const button = $('click-reset');
+  $('burpee-total').textContent = number.format(state.player.burpees);
+  $('reset-stock').textContent = `Сбросов сегодня осталось ${remaining} из ${limit}${full && remaining ? ' · Запас полный' : ''}`;
+  button.textContent = resetting ? 'Пополняем…' : resetId ? 'Проверить сброс' : `Сбросить запас за ${cost} берпи`;
+  button.disabled = resetting || spinning || dueling || sending || leaving || pending > 0 || Boolean(batch) ||
+    (!resetId && (remaining === 0 || full));
+}
+
+function duelResultText(duel) {
+  return duel.result === 'won' ? `Ты выиграл дуэль с игроком ${duel.opponent} (${duel.wins}:${duel.losses}). Сопернику +1 щелбан.`
+    : `Ты проиграл дуэль игроку ${duel.opponent} (${duel.wins}:${duel.losses}). Тебе +1 щелбан.`;
+}
+
+function renderDuel() {
+  const duel = state?.duel;
+  const pendingInvite = duel?.status === 'pending';
+  const active = duel?.status === 'active';
+  const waitingForMe = pendingInvite && duel.direction === 'incoming';
+  const waitingForThem = pendingInvite && duel.direction === 'outgoing';
+  const choices = $('duel-opponent');
+  const targets = state?.leaderboard.filter(row => !row.self).map(row => row.name) ?? [];
+  const key = JSON.stringify(targets);
+  if (key !== duelTargets) {
+    duelTargets = key;
+    const previous = choices.value;
+    choices.replaceChildren(new Option(targets.length ? 'Выбери игрока' : 'Пока нет соперников', ''),
+      ...targets.map(name => new Option(name, name)));
+    if (targets.includes(previous)) choices.value = previous;
+  }
+  const blocked = dueling || spinning || resetting || sending || pending > 0 || Boolean(batch) || leaving;
+  $('duel-guest').hidden = Boolean(state);
+  $('duel-profile').hidden = !state;
+  $('duel-invite').hidden = !state || pendingInvite || active;
+  $('duel-reply').hidden = !waitingForMe;
+  $('duel-cancel').hidden = !waitingForThem;
+  $('duel-moves').hidden = !active;
+  $('duel-invite').querySelector('button').disabled = blocked || !choices.value;
+  choices.disabled = blocked || !targets.length;
+  for (const button of $('duel').querySelectorAll('[data-duel-action]')) {
+    button.disabled = blocked || (button.dataset.duelAction === 'move' && duel?.played);
+  }
+  $('flick-total').textContent = number.format(state?.player.flicks ?? 0);
+
+  let message = '';
+  if (pendingInvite) message = waitingForMe ? `Вызов от игрока ${duel.opponent}.` : `Ждём ответа от игрока ${duel.opponent}.`;
+  if (active) {
+    const turn = duel.played ? 'Твой ход принят. Ждём соперника.'
+      : duel.opponentPlayed ? 'Соперник уже выбрал. Твой ход.' : 'Твой ход.';
+    message = `${duel.opponent} · ${duel.wins}:${duel.losses} · Раунд ${duel.round}. ${turn}`;
+  }
+  if (duel?.status === 'finished') message = duelResultText(duel);
+  if (duel?.status === 'declined') message = duel.direction === 'incoming'
+    ? 'Ты отклонил вызов.' : `Игрок ${duel.opponent} отклонил вызов.`;
+  if (duel?.status === 'cancelled') message = 'Вызов отозван.';
+  if (duel?.status === 'expired') message = 'Время дуэли вышло.';
+  const status = $('duel-status');
+  if (status.textContent !== message) feedback('duel-status', message);
+  const round = duel?.lastRound;
+  feedback('duel-round', round ? `Последний раунд: ты — ${moveNames[round.you]}, соперник — ${moveNames[round.opponent]}. ${
+    { won: 'Ты выиграл', lost: 'Соперник выиграл', draw: 'Ничья' }[round.outcome]}.` : '');
+  const last = state?.lastDuel;
+  feedback('duel-last', last && last.id !== duel?.id ? `Прошлая дуэль. ${duelResultText(last)}` : '');
+}
+
+async function submitDuel(data) {
+  if (!state || dueling || spinning || resetting || sending || pending || batch || leaving) return;
+  dueling = true;
+  feedback('duel-feedback', '');
+  render();
+  try {
+    applyState(await request('duel', data));
+  } catch (error) {
+    if (error.status === 401) {
+      showGuest();
+      feedback('entry-feedback', 'Войди снова, чтобы продолжить.');
+    } else {
+      feedback('duel-feedback', error.status ? error.message : 'Связь прервалась. Обновляем дуэль.');
+    }
+  } finally {
+    dueling = false;
+    render();
+    if (polling) pollAgain = true;
+    else void refresh();
+  }
+}
+
+$('duel-opponent').addEventListener('change', renderDuel);
+$('duel-invite').addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!$('duel-opponent').value) return;
+  void submitDuel({ action: 'invite', opponent: $('duel-opponent').value, id: batchId() });
+});
+for (const button of $('duel').querySelectorAll('[data-duel-action]')) {
+  button.addEventListener('click', () => {
+    const duel = state?.duel;
+    if (!duel) return;
+    void submitDuel({ action: button.dataset.duelAction, id: duel.id, move: button.dataset.move, round: duel.round });
+  });
+}
+
+$('click-reset').addEventListener('click', async () => {
+  if (!state || $('click-reset').disabled) return;
+  resetId ??= batchId();
+  resetting = true;
+  feedback('click-reset-result', '');
+  render();
+  const result = $('click-reset-result');
+  try {
+    const data = await request('clicks/reset', { id: resetId });
+    resetId = undefined;
+    applyState(data);
+    result.dataset.tone = 'success';
+    feedback('click-reset-result', `Запас пополнен. Лично тебе начислено +${data.chargedBurpees} берпи.`);
+  } catch (error) {
+    if (error.status === 401) {
+      showGuest();
+      feedback('entry-feedback', 'Войди снова, чтобы продолжить.');
+    } else {
+      if (error.status >= 400 && error.status < 500) resetId = undefined;
+      result.dataset.tone = 'error';
+      feedback('click-reset-result', resetId ? 'Ответ потерялся. Проверь сброс той же кнопкой.' : error.message);
+    }
+  } finally {
+    resetting = false;
+    render();
+    void refresh();
+  }
+});
 
 async function animateWheel(color) {
   const sectors = team.roulette.colors;
@@ -367,7 +533,7 @@ $('dolphin').addEventListener('click', () => {
     nameInput.focus();
     return;
   }
-  if (leaving || spinning || state.remaining <= pending + (batch?.count ?? 0)) return;
+  if (leaving || spinning || resetting || dueling || state.remaining <= pending + (batch?.count ?? 0)) return;
   const now = performance.now();
   if (now - lastClick < 200) return;
   lastClick = now;
@@ -434,7 +600,7 @@ $('start-game').addEventListener('click', async () => {
 });
 
 $('logout').addEventListener('click', async () => {
-  if (sending || pending || batch || spinning) {
+  if (sending || pending || batch || spinning || resetting || dueling) {
     feedback('game-feedback', 'Ход ещё сохраняется. Нажми «Выйти» через пару секунд.');
     return;
   }
@@ -452,10 +618,15 @@ $('logout').addEventListener('click', async () => {
     leaving = false;
     $('logout').disabled = false;
     renderRoulette();
+    renderClickReset();
+    renderDuel();
   }
 });
 
 setInterval(() => { if (!document.hidden) void refresh(); }, 6000);
+setInterval(() => {
+  if (!document.hidden && ['pending', 'active'].includes(state?.duel?.status)) void refresh();
+}, 2000);
 setInterval(showClock, 1000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && pending && !sending) void flush();

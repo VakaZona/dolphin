@@ -8,8 +8,11 @@ const assets = Object.entries(assetFiles).map(([route, asset]) => {
 }).join(',\n');
 const routes = readFileSync('src/http.mjs', 'utf8')
   .replace("import { api } from './game.mjs';", '').replace('export function handle', 'function handle');
-const game = readFileSync('src/game.mjs', 'utf8').replace('export async function api', 'async function api');
-const worker = `${game}\n${routes}\nconst fetchAsset = handle({${assets}});
+const duels = readFileSync('src/duels.mjs', 'utf8').replace(/^export /gm, '');
+const game = readFileSync('src/game.mjs', 'utf8')
+  .replace("import { duelQuery, duelView, playDuel } from './duels.mjs';", '')
+  .replace('export async function api', 'async function api');
+const worker = `${duels}\n${game}\n${routes}\nconst fetchAsset = handle({${assets}});
 export default { fetch(request, env) { return fetchAsset(request, env, request.headers.get('cf-connecting-ip') || 'site'); } };\n`;
 
 mkdirSync('dist/server', { recursive: true });

@@ -1,7 +1,11 @@
+import { duelQuery, duelView, playDuel } from './duels.mjs';
+
 const DAY = 86_400_000;
 const SESSION_AGE = 30 * DAY;
 const CLICKS_PER_DOLPHIN = 20;
 const DAILY_CLICKS = 400;
+const DAILY_RESETS = 3;
+const BURPEES_PER_RESET = 10;
 const CLICK_INTERVAL = 200;
 const BURST = 20;
 const ROULETTE_MINIMUM = 5;
@@ -118,19 +122,28 @@ async function enter(db, request, now, ip) {
 }
 
 async function gameState(db, id, now) {
-  const [{ results }, { results: history }] = await db.batch([
+  const statements = [
     db.prepare(`
-      SELECT id, name, clicks, joined_ms, day_index, day_clicks, clicks / ? + roulette_delta AS dolphins
-      FROM players ORDER BY dolphins DESC, clicks DESC, joined_ms ASC, id ASC
+      SELECT id, name, clicks, joined_ms, day_index, day_clicks,
+        CAST(clicks / ? AS INTEGER) + roulette_delta AS dolphins,
+        (SELECT coalesce(sum(burpees), 0) FROM click_resets WHERE player_id = p.id) AS burpees,
+        (SELECT count(*) FROM duels AS d WHERE d.status = 'finished' AND d.winner_id <> p.id
+          AND (d.challenger_id = p.id OR d.opponent_id = p.id)) AS flicks
+      FROM players AS p ORDER BY dolphins DESC, clicks DESC, joined_ms ASC, id ASC
     `).bind(CLICKS_PER_DOLPHIN),
     db.prepare(`
       SELECT p.name, s.color, s.landed, s.bet, s.payout
       FROM roulette_spins AS s JOIN players AS p ON p.id = s.player_id
       ORDER BY s.rowid DESC LIMIT 20
     `),
-  ]);
+  ];
+  if (id) statements.push(duelQuery(db, id, now), duelQuery(db, id, now, true), db.prepare(`
+    SELECT count(*) AS used FROM click_resets AS r JOIN players AS p ON p.id = r.player_id
+    WHERE r.player_id = ? AND r.day_index = CAST(max(0, ? - p.joined_ms) / ? AS INTEGER)
+  `).bind(id, now, DAY));
+  const [{ results }, { results: history }, duel, finished, personal] = await db.batch(statements);
   const leaderboard = results.map((row, i) => ({
-    name: row.name, dolphins: row.dolphins, rank: i + 1,
+    name: row.name, dolphins: row.dolphins, burpees: row.burpees, flicks: row.flicks, rank: i + 1,
     ...(id ? { self: row.id === id } : {}),
   }));
   const team = {
@@ -140,10 +153,14 @@ async function gameState(db, id, now) {
   if (!id) return team;
   const player = results.find(row => row.id === id);
   const dayIndex = Math.max(0, Math.floor((now - player.joined_ms) / DAY));
+  const { used } = personal.results[0];
   return {
     ...team,
-    player: { name: player.name, clicks: player.clicks, dolphins: player.dolphins, rank: leaderboard.find(row => row.self).rank },
+    player: { name: player.name, clicks: player.clicks, dolphins: player.dolphins, burpees: player.burpees, flicks: player.flicks, rank: leaderboard.find(row => row.self).rank },
+    duel: duelView(duel.results[0], id, now),
+    lastDuel: duelView(finished.results[0], id, now),
     remaining: DAILY_CLICKS - (player.day_index === dayIndex ? player.day_clicks : 0),
+    clickResets: { remaining: DAILY_RESETS - used, limit: DAILY_RESETS, cost: BURPEES_PER_RESET },
     resetsAt: player.joined_ms + (dayIndex + 1) * DAY,
     serverNow: now, clicksPerDolphin: CLICKS_PER_DOLPHIN, dailyClicks: DAILY_CLICKS,
   };
@@ -177,6 +194,33 @@ async function click(db, id, request, now) {
   return json({ accepted: result.results[0].accepted, ...await gameState(db, id, now) });
 }
 
+async function resetClicks(db, playerId, request, now) {
+  const { id } = await body(request);
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)) {
+    return json({ error: 'Некорректный запрос на сброс кликов.' }, 400);
+  }
+  // The quota check, personal charge and refill share a single transaction.
+  const [, result] = await db.batch([
+    db.prepare(`
+      INSERT INTO click_resets (player_id, id, day_index, burpees)
+      SELECT p.id, ?, p.day_index, ? FROM players AS p
+      WHERE p.id = ? AND p.day_index = CAST(max(0, ? - p.joined_ms) / ? AS INTEGER)
+        AND p.day_clicks > 0
+        AND (SELECT count(*) FROM click_resets WHERE player_id = p.id AND day_index = p.day_index) < ?
+      ON CONFLICT(player_id, id) DO NOTHING
+    `).bind(id, BURPEES_PER_RESET, playerId, now, DAY, DAILY_RESETS),
+    db.prepare('SELECT burpees FROM click_resets WHERE player_id = ? AND id = ?').bind(playerId, id),
+  ]);
+  const receipt = result.results[0];
+  const state = await gameState(db, playerId, now);
+  if (!receipt) {
+    const error = state.clickResets.remaining === 0
+      ? 'Все сбросы на сегодня использованы.' : 'Запас кликов уже полный.';
+    return json({ error }, 409);
+  }
+  return json({ chargedBurpees: receipt.burpees, ...state });
+}
+
 function rouletteResult() {
   const value = new Uint32Array(1);
   do crypto.getRandomValues(value); while (value[0] >= 4_294_967_200);
@@ -201,7 +245,7 @@ async function spin(db, playerId, request, now) {
     db.prepare(`
       INSERT INTO roulette_spins (player_id, id, color, landed, bet, payout)
       SELECT id, ?, ?, ?, ?, ? FROM players
-      WHERE id = ? AND clicks / ? + roulette_delta >= ?
+      WHERE id = ? AND CAST(clicks / ? AS INTEGER) + roulette_delta >= ?
       ON CONFLICT(player_id, id) DO NOTHING
     `).bind(id, color, landed, bet, payout, playerId, CLICKS_PER_DOLPHIN, Math.max(bet, ROULETTE_MINIMUM)),
     db.prepare('SELECT color, landed, bet, payout FROM roulette_spins WHERE player_id = ? AND id = ?').bind(playerId, id),
@@ -234,6 +278,12 @@ export async function api(request, env, now = Date.now(), ip = 'local') {
   if (pathname === '/api/state' && request.method === 'GET') return json(await gameState(db, session?.player_id, now));
   if (!session) return json({ error: 'Войдите, чтобы продолжить.' }, 401);
   if (pathname === '/api/clicks' && request.method === 'POST') return click(db, session.player_id, request, now);
+  if (pathname === '/api/clicks/reset' && request.method === 'POST') return resetClicks(db, session.player_id, request, now);
   if (pathname === '/api/spin' && request.method === 'POST') return spin(db, session.player_id, request, now);
+  if (pathname === '/api/duel' && request.method === 'POST') {
+    const result = await playDuel(db, session.player_id, await body(request), now);
+    if (result.error) return json({ error: result.error }, result.status);
+    return json(await gameState(db, session.player_id, now));
+  }
   return json({ error: 'Страница не найдена.' }, 404);
 }

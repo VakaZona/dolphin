@@ -81,8 +81,8 @@ test('idempotent credits, cross-origin rejection and a shared ranking', async (t
     status: 200,
     total: 1,
     leaderboard: [
-      { name: 'Борис', dolphins: 1, rank: 1 },
-      { name: 'Анна', dolphins: 0, rank: 2 },
+      { name: 'Борис', dolphins: 1, burpees: 0, flicks: 0, rank: 1 },
+      { name: 'Анна', dolphins: 0, burpees: 0, flicks: 0, rank: 2 },
     ],
     token: undefined,
   });
@@ -159,16 +159,18 @@ test('existing SQLite accounts, sessions and clicks survive the roulette migrati
       assert.equal(DB.prepare('SELECT clicks / 20 + roulette_delta AS dolphins FROM players').first().dolphins, 7);
       assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM sessions').first().count, 1);
       assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM roulette_spins').first().count, 0);
+      assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM click_resets').first().count, 0);
+      assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM duels').first().count, 0);
     } finally {
       DB.close();
     }
   }
 });
 
-test('a player can earn 20 dolphins per day from clicks and reach 100 in five days', async (t) => {
+test('one click allowance earns 20 dolphins and the balance can exceed 100', async (t) => {
   const { send } = fixture(t);
   const { token } = await send('enter', { data: { name: 'Дарья' } });
-  for (let d = 0; d < 5; d++) {
+  for (let d = 0; d < 6; d++) {
     const time = start + d * day;
     const morning = await send('state', { token, time });
     assert.equal(morning.remaining, 400);
@@ -182,4 +184,144 @@ test('a player can earn 20 dolphins per day from clicks and reach 100 in five da
     assert.equal(result.remaining, 0);
     assert.equal(result.accepted, 0);
   }
+});
+
+test('three daily refills charge each player once per reset and show burpees alongside dolphin scores', async (t) => {
+  const { send } = fixture(t);
+  const { token } = await send('enter', { data: { name: 'Рита' } });
+  const other = await send('enter', { data: { name: 'Игорь' } });
+  const reset = (params = {}) => send('clicks/reset', { data: { id: crypto.randomUUID() }, token, ...params });
+  const click = (time) => send('clicks', { data: { batch: crypto.randomUUID(), count: 20 }, token, time });
+  assert.equal((await reset({ token: undefined })).status, 401);
+  assert.equal((await reset()).status, 409);
+  assert.equal((await send('state', { token })).player.burpees, 0);
+
+  const firstClick = await send('clicks', { data: { batch: crypto.randomUUID(), count: 1 }, token });
+  assert.equal(firstClick.player.clicks, 1);
+  assert.equal(firstClick.player.dolphins, 0);
+  assert.equal(firstClick.total, 0);
+
+  for (let n = 0; n < 3; n++) {
+    const time = start + (n + 1) * 4000;
+    const before = await click(time);
+    assert.equal(before.remaining, n === 0 ? 379 : 380);
+    const data = { id: crypto.randomUUID() };
+    const repeats = await Promise.all([reset({ data, time }), reset({ data, time })]);
+    for (const result of repeats) {
+      assert.equal(result.status, 200);
+      assert.equal(result.chargedBurpees, 10);
+      assert.equal(result.remaining, 400);
+      assert.equal(result.player.burpees, (n + 1) * 10);
+      assert.equal(result.clickResets.remaining, 2 - n);
+      assert.equal(result.player.dolphins, before.player.dolphins);
+      assert.equal(result.player.clicks, before.player.clicks);
+      assert.equal(result.total, before.total);
+    }
+  }
+  await click(start + 16_000);
+  assert.equal((await reset({ time: start + 16_000 })).status, 409);
+  const otherState = await send('state', { token: other.token, time: start + 16_000 });
+  assert.equal(otherState.player.burpees, 0);
+  assert.equal(otherState.clickResets.remaining, 3);
+  assert.equal(otherState.leaderboard.find(row => row.name === 'Рита').burpees, 30);
+  const guest = await send('state');
+  assert.equal(guest.player, undefined);
+  assert.equal(guest.clickResets, undefined);
+  assert.equal(guest.total, 4);
+  assert.deepEqual(guest.leaderboard, [
+    { name: 'Рита', dolphins: 4, burpees: 30, flicks: 0, rank: 1 },
+    { name: 'Игорь', dolphins: 0, burpees: 0, flicks: 0, rank: 2 },
+  ]);
+  const tomorrow = start + day;
+  assert.equal((await reset({ time: tomorrow })).status, 409);
+  await click(tomorrow);
+  const renewed = await reset({ time: tomorrow });
+  assert.equal(renewed.player.burpees, 40);
+  assert.equal(renewed.clickResets.remaining, 2);
+});
+
+test('a duel requires acceptance, hides moves, and records one flick for the match loser', async (t) => {
+  const { send } = fixture(t);
+  const alice = (await send('enter', { data: { name: 'Алиса' } })).token;
+  const bob = (await send('enter', { data: { name: 'Борис' } })).token;
+  const kate = (await send('enter', { data: { name: 'Катя' } })).token;
+  const id = crypto.randomUUID();
+  const action = (token, kind, params = {}) => send('duel', { token, data: { id, action: kind, ...params } });
+  const state = (token) => send('state', { token });
+  assert.equal((await action(undefined, 'invite', { opponent: 'Борис' })).status, 401);
+  assert.equal((await action(alice, 'invite', { opponent: 'Алиса' })).status, 400);
+  const invite = await action(alice, 'invite', { opponent: 'Борис' });
+  assert.equal(invite.duel.status, 'pending');
+  assert.equal((await action(alice, 'invite', { opponent: 'Борис' })).duel.id, id);
+  assert.equal((await state(bob)).duel.direction, 'incoming');
+  assert.equal((await state(kate)).duel, null);
+  assert.equal((await state()).duel, undefined);
+  assert.equal((await action(alice, 'move', { move: 'rock', round: 1 })).status, 409);
+  assert.equal((await action(alice, 'accept')).status, 409);
+  assert.equal((await action(kate, 'accept')).status, 409);
+  assert.equal((await action(bob, 'accept')).duel.status, 'active');
+  assert.equal((await action(kate, 'move', { move: 'rock', round: 1 })).status, 409);
+
+  const first = await action(alice, 'move', { move: 'rock', round: 1 });
+  assert.equal(first.duel.played, true);
+  const other = await state(bob);
+  assert.equal(other.duel.opponentPlayed, true);
+  assert.equal(other.duel.lastRound, null);
+  assert.ok(!JSON.stringify(other.duel).includes('rock'));
+  assert.equal((await action(alice, 'move', { move: 'paper', round: 1 })).status, 409);
+  const draw = await action(bob, 'move', { move: 'rock', round: 1 });
+  assert.equal(draw.duel.lastRound.outcome, 'draw');
+  assert.equal(draw.duel.round, 2);
+  assert.equal(draw.duel.wins + draw.duel.losses, 0);
+  assert.equal((await action(bob, 'move', { move: 'paper', round: 1 })).status, 409);
+  for (const [round, left, right] of [[2, 'paper', 'rock'], [3, 'rock', 'scissors']]) {
+    const replies = await Promise.all([
+      action(bob, 'move', { move: right, round }), action(alice, 'move', { move: left, round }),
+    ]);
+    assert.ok(replies.every(reply => reply.status === 200));
+  }
+  const winner = await state(alice);
+  const loser = await state(bob);
+  assert.equal(winner.duel.result, 'won');
+  assert.equal(loser.duel.result, 'lost');
+  assert.deepEqual(loser.duel.lastRound, { you: 'scissors', opponent: 'rock', outcome: 'lost' });
+  assert.equal(loser.duel.losses, 2);
+  assert.equal(winner.player.flicks, 0);
+  assert.equal(loser.player.flicks, 1);
+  assert.equal(loser.total, 0);
+  assert.equal((await action(bob, 'move', { move: 'scissors', round: 3 })).status, 409);
+  assert.equal((await state()).leaderboard.find(row => row.name === 'Борис').flicks, 1);
+  assert.equal((await send('duel', { token: kate, data: { id: crypto.randomUUID(), action: 'invite', opponent: 'Борис' } })).status, 200);
+  const next = await state(bob);
+  assert.equal(next.duel.status, 'pending');
+  assert.equal(next.lastDuel.result, 'lost');
+});
+
+test('duel limits stop concurrent invites and repeated challenges and let requests expire', async (t) => {
+  const { send } = fixture(t);
+  const alice = (await send('enter', { data: { name: 'Алиса' } })).token;
+  const bob = (await send('enter', { data: { name: 'Борис' } })).token;
+  const kate = (await send('enter', { data: { name: 'Катя' } })).token;
+  const request = (token, data, time = start) => send('duel', { token, data, time });
+  const invite = (token, opponent, time) => request(token, { id: crypto.randomUUID(), action: 'invite', opponent }, time);
+  const first = await invite(alice, 'Борис');
+  assert.equal(first.status, 200);
+  assert.equal((await invite(kate, 'Борис')).status, 409);
+  assert.equal((await invite(alice, 'Катя')).status, 409);
+  assert.equal((await request(bob, { id: first.duel.id, action: 'decline' })).duel.status, 'declined');
+  assert.equal((await invite(alice, 'Борис')).status, 409);
+  const second = await invite(alice, 'Катя');
+  assert.equal(second.status, 200);
+  assert.equal((await request(alice, { id: second.duel.id, action: 'cancel' })).duel.status, 'cancelled');
+  const third = await invite(alice, 'Борис', start + 60_000);
+  assert.equal(third.status, 200);
+  assert.equal((await send('state', { token: bob, time: start + 11 * 60_000 })).duel.status, 'expired');
+  assert.equal((await request(bob, { id: third.duel.id, action: 'accept' }, start + 11 * 60_000)).status, 409);
+  assert.equal((await invite(alice, 'Катя', start + 11 * 60_000)).status, 409);
+  const later = await invite(alice, 'Катя', start + 60 * 60_000);
+  assert.equal(later.status, 200);
+  await request(kate, { id: later.duel.id, action: 'accept' }, start + 60 * 60_000);
+  const expired = await send('state', { token: alice, time: start + 90 * 60_000 });
+  assert.equal(expired.duel.status, 'expired');
+  assert.equal(expired.player.flicks, 0);
 });
