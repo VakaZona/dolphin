@@ -9,6 +9,8 @@ const BURPEES_PER_RESET = 10;
 const CLICK_INTERVAL = 200;
 const BURST = 20;
 const ROULETTE_MINIMUM = 5;
+const CHAT_COOLDOWN = 3000;
+const CHAT_PAGE_SIZE = 50;
 const ROULETTE_COLORS = [
   { color: 'red', chance: 46, multiplier: 2 },
   { color: 'black', chance: 46, multiplier: 2 },
@@ -256,6 +258,38 @@ async function spin(db, playerId, request, now) {
   return json({ round, ...await gameState(db, playerId, now) });
 }
 
+async function readChat(db, after) {
+  const cursor = after === null ? 0 : Number(after);
+  if (!Number.isSafeInteger(cursor) || cursor < 0) return json({ error: 'Некорректный запрос чата.' }, 400);
+  const { results } = await db.prepare(`
+    SELECT m.sequence, p.name, m.text, m.created_ms AS createdAt
+    FROM chat_messages AS m JOIN players AS p ON p.id = m.player_id
+    WHERE m.sequence > ? ORDER BY m.sequence DESC LIMIT ?
+  `).bind(cursor, CHAT_PAGE_SIZE).all();
+  return json({ messages: results.reverse() });
+}
+
+async function postChat(db, playerId, request, now) {
+  const { id, text } = await body(request);
+  const message = typeof text === 'string' ? text.trim() : '';
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) || !message || message.length > 300) {
+    return json({ error: 'Напиши от 1 до 300 символов.' }, 400);
+  }
+  const [, prior] = await db.batch([
+    db.prepare(`
+      INSERT INTO chat_messages (player_id, id, text, created_ms)
+      SELECT ?, ?, ?, ? WHERE NOT EXISTS (
+        SELECT 1 FROM chat_messages WHERE player_id = ? AND created_ms > ?
+      ) ON CONFLICT(player_id, id) DO NOTHING
+    `).bind(playerId, id, message, now, playerId, now - CHAT_COOLDOWN),
+    db.prepare('SELECT text FROM chat_messages WHERE player_id = ? AND id = ?').bind(playerId, id),
+  ]);
+  const saved = prior.results[0];
+  if (!saved) return json({ error: 'Между сообщениями должно пройти 3 секунды.' }, 429);
+  if (saved.text !== message) return json({ error: 'Этот запрос уже отправил другое сообщение.' }, 409);
+  return json({ sent: true });
+}
+
 export async function api(request, env, now = Date.now(), ip = 'local') {
   const db = env.DB;
   const url = new URL(request.url);
@@ -277,6 +311,8 @@ export async function api(request, env, now = Date.now(), ip = 'local') {
     .bind(hash, now).first();
   if (pathname === '/api/state' && request.method === 'GET') return json(await gameState(db, session?.player_id, now));
   if (!session) return json({ error: 'Войдите, чтобы продолжить.' }, 401);
+  if (pathname === '/api/chat' && request.method === 'GET') return readChat(db, url.searchParams.get('after'));
+  if (pathname === '/api/chat' && request.method === 'POST') return postChat(db, session.player_id, request, now);
   if (pathname === '/api/clicks' && request.method === 'POST') return click(db, session.player_id, request, now);
   if (pathname === '/api/clicks/reset' && request.method === 'POST') return resetClicks(db, session.player_id, request, now);
   if (pathname === '/api/spin' && request.method === 'POST') return spin(db, session.player_id, request, now);

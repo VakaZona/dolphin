@@ -103,6 +103,20 @@
         <p id="duel-feedback" class="feedback" role="status" hidden></p>
       </section>
 
+      <section id="chat" class="panel side-panel" aria-labelledby="chat-title" hidden>
+        <div class="panel-heading"><div class="section-icon" aria-hidden="true">💬</div><h2 id="chat-title">Общий чат</h2></div>
+        <p id="chat-empty">Загружаем чат…</p>
+        <ol id="chat-messages" role="log" aria-label="Сообщения чата" tabindex="0" hidden></ol>
+        <form id="chat-form">
+          <label for="chat-text">Сообщение</label>
+          <div class="chat-composer">
+            <input id="chat-text" name="message" placeholder="Напиши в чат" maxlength="300" autocomplete="off" required>
+            <button type="submit" id="chat-send" class="primary">Отправить</button>
+          </div>
+        </form>
+        <p id="chat-feedback" class="feedback" role="status" hidden></p>
+      </section>
+
       <section id="roulette" class="panel side-panel" aria-labelledby="roulette-title">
         <div class="panel-heading"><div class="section-icon lemon" aria-hidden="true">◉</div><h2 id="roulette-title">Дельфинья рулетка</h2></div>
         <div class="roulette-stage">

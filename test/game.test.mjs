@@ -161,6 +161,7 @@ test('existing SQLite accounts, sessions and clicks survive the roulette migrati
       assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM roulette_spins').first().count, 0);
       assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM click_resets').first().count, 0);
       assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM duels').first().count, 0);
+      assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM chat_messages').first().count, 0);
     } finally {
       DB.close();
     }
@@ -324,4 +325,42 @@ test('duel limits stop concurrent invites and repeated challenges and let reques
   const expired = await send('state', { token: alice, time: start + 90 * 60_000 });
   assert.equal(expired.duel.status, 'expired');
   assert.equal(expired.player.flicks, 0);
+});
+
+test('chat messages are limited to signed-in players and incremental reads preserve order and text', async (t) => {
+  const { send } = fixture(t);
+  const alice = (await send('enter', { data: { name: 'Алиса' } })).token;
+  const bob = (await send('enter', { data: { name: 'Борис' } })).token;
+  const content = { id: crypto.randomUUID(), text: '  Привет! <b>Тапок</b> 🩴  ', name: 'Борис' };
+  const write = (token, text, time = start, id = crypto.randomUUID()) => send('chat', { token, data: { id, text }, time });
+  assert.equal((await send('chat')).status, 401);
+  assert.equal((await write(undefined, 'Сообщение')).status, 401);
+  assert.equal((await write(alice, '   ')).status, 400);
+  assert.equal((await write(alice, 'я'.repeat(301))).status, 400);
+  assert.equal((await send('chat', { token: alice, data: content, from: 'https://other.invalid' })).status, 403);
+  const responses = await Promise.all([
+    send('chat', { token: alice, data: content }), send('chat', { token: alice, data: content }),
+  ]);
+  assert.ok(responses.every(reply => reply.sent));
+  assert.equal((await write(alice, 'Ещё', start + 2999)).status, 429);
+  assert.equal((await write(alice, 'Подмена', start + 3000, content.id)).status, 409);
+  const first = await send('chat', { token: bob });
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.messages, [
+    { sequence: 1, name: 'Алиса', text: 'Привет! <b>Тапок</b> 🩴', createdAt: start },
+  ]);
+  assert.equal((await write(bob, 'Привет, Алиса!')).status, 200);
+  assert.equal((await write(alice, 'Второе сообщение', start + 3000)).status, 200);
+  const next = await send('chat?after=1', { token: alice, time: start + 3000 });
+  assert.deepEqual(next.messages.map(({ sequence, name }) => [sequence, name]), [[2, 'Борис'], [3, 'Алиса']]);
+  assert.deepEqual((await send('chat?after=3', { token: alice })).messages, []);
+  assert.equal((await send('chat?after=-1', { token: alice })).status, 400);
+
+  for (let i = 2; i < 53; i++) {
+    assert.equal((await write(alice, 'Сообщение ' + i, start + i * 3000)).status, 200);
+  }
+  const backlog = (await send('chat', { token: bob })).messages;
+  assert.equal(backlog.length, 50);
+  assert.equal(backlog[0].sequence, 5);
+  assert.equal(backlog.at(-1).sequence, 54);
 });

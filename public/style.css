@@ -117,7 +117,7 @@ h1 {
   border-color: #686eac;
   background: #303664;
 }
-.layout { grid-template-areas: "arena" "duel" "roulette" "daily" "board" "feed"; }
+.layout { grid-template-areas: "arena" "duel" "chat" "roulette" "daily" "board" "feed"; }
 .guest .layout { grid-template-areas: "arena" "entry" "duel" "board" "roulette" "feed"; }
 .arena-top {
   display: flex;
@@ -268,6 +268,16 @@ progress::-moz-progress-bar { background: var(--mint); border-radius: 99px; }
 #entry { grid-area: entry; }
 #daily { grid-area: daily; }
 #duel { grid-area: duel; }
+#chat { grid-area: chat; }
+#chat-messages { display: grid; gap: .45rem; max-height: 18rem; overflow: auto; list-style: none; padding: .12rem .25rem .12rem .1rem; margin: .7rem 0 0; }
+.chat-message { min-width: 0; padding: .42rem .55rem; background: #20264d; border-radius: .62rem; }
+.chat-message.own-message { background: #373e6f; }
+.chat-message > div { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: .16rem .55rem; }
+.chat-name { color: var(--mint); overflow-wrap: anywhere; font-size: .9rem; }
+.chat-message time { white-space: nowrap; color: var(--muted); font-size: .78rem; }
+#chat .chat-message p { margin: .15rem 0 0; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .4rem; }
+.chat-composer .primary { margin: 0; }
 .duel-rules { margin-top: .65rem; color: var(--muted); font-size: .88rem; }
 .duel-rules summary { width: fit-content; color: var(--mint); font-weight: 750; cursor: pointer; }
 .duel-profile { display: flex; justify-content: space-between; gap: .5rem; margin-top: .65rem; font-weight: 800; }
@@ -406,7 +416,7 @@ dialog output { display: block; text-align: center; background: #191d3e; border:
   .intro { grid-template-columns: minmax(0, 1fr) minmax(13rem, 18rem); align-items: end; margin-bottom: 1.3rem; }
   .layout {
     grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-    grid-template-areas: "arena daily" "arena board" "duel board" "roulette board" "feed board";
+    grid-template-areas: "arena daily" "arena board" "duel board" "chat board" "roulette board" "feed board";
     column-gap: 1.25rem;
   }
   .guest .layout { grid-template-areas: "arena entry" "arena board" "duel board" "roulette board" "feed board"; }

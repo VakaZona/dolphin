@@ -1,3 +1,5 @@
+import { createChat } from './chat.js';
+
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('ru-RU');
 const titles = [
@@ -38,6 +40,7 @@ let resetId;
 let wheelTurn = 0;
 let dueling = false;
 let duelTargets = '';
+const chat = createChat({ request, batchId });
 
 async function request(path, data) {
   const options = data === undefined ? {} : {
@@ -216,6 +219,7 @@ function applyState(data) {
   team = data;
   if (data.player) {
     state = data;
+    chat.setPlayer(data.player.name);
     skew = data.serverNow - Date.now();
     $('account-name').textContent = data.player.name;
   } else if (state) {
@@ -228,6 +232,7 @@ function applyState(data) {
 
 function showGuest() {
   state = undefined;
+  chat.setPlayer(null);
   pending = 0;
   batch = undefined;
   wager = undefined;
@@ -630,6 +635,9 @@ setInterval(() => {
 setInterval(showClock, 1000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && pending && !sending) void flush();
-  if (!document.hidden) void refresh();
+  if (!document.hidden) {
+    void refresh();
+    void chat.refresh();
+  }
 });
 void refresh();
