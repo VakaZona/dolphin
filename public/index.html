@@ -73,6 +73,15 @@
         </div>
       </section>
 
+      <section id="reef" class="panel side-panel" aria-labelledby="reef-title">
+        <div class="panel-heading">
+          <div class="section-icon reef-icon" aria-hidden="true">🔢</div>
+          <div><h2 id="reef-title">Дельфиний риф</h2><p>Соединяй одинаковые числа и набирай очки.</p></div>
+        </div>
+        <p id="reef-stat" class="reef-stat"></p>
+        <button id="reef-open" type="button" class="primary">Играть</button>
+      </section>
+
       <section id="duel" class="panel side-panel" aria-labelledby="duel-title">
         <div class="panel-heading"><div class="section-icon peach" aria-hidden="true">⚔</div><h2 id="duel-title">Кинуть ласту</h2></div>
         <details class="duel-rules">
@@ -165,6 +174,25 @@
       <button id="start-game" type="button" class="primary">Пароль сохранён</button>
     </div>
     <p class="feedback" id="copy-feedback" role="status" hidden></p>
+  </dialog>
+
+  <dialog id="reef-dialog" aria-labelledby="reef-game-title">
+    <div class="reef-header">
+      <h2 id="reef-game-title">Дельфиний риф</h2>
+      <form method="dialog"><button type="submit" class="quiet">Закрыть</button></form>
+    </div>
+    <p id="reef-instructions">Сдвигай плитки свайпом или стрелками. Два одинаковых числа складываются, и сумма прибавляется к твоим очкам.</p>
+    <div class="reef-progress"><strong id="reef-progress">Счёт: 0 очков</strong><span id="reef-best">Рекорд: 0</span></div>
+    <div id="reef-board" class="reef-board" role="group" tabindex="0" aria-describedby="reef-instructions"></div>
+    <div class="reef-controls" aria-label="Сдвиг плиток">
+      <button type="button" class="quiet" data-reef-move="left" aria-label="Сдвинуть влево">←</button>
+      <button type="button" class="quiet" data-reef-move="up" aria-label="Сдвинуть вверх">↑</button>
+      <button type="button" class="quiet" data-reef-move="down" aria-label="Сдвинуть вниз">↓</button>
+      <button type="button" class="quiet" data-reef-move="right" aria-label="Сдвинуть вправо">→</button>
+    </div>
+    <p id="reef-feedback" role="status" hidden></p>
+    <button id="reef-retry" type="button" class="quiet" hidden>Загрузить партию</button>
+    <button id="reef-restart" type="button" class="quiet">Новая партия</button>
   </dialog>
 </body>
 </html>

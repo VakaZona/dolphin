@@ -81,8 +81,8 @@ test('idempotent credits, cross-origin rejection and a shared ranking', async (t
     status: 200,
     total: 1,
     leaderboard: [
-      { name: 'Борис', dolphins: 1, burpees: 0, flicks: 0, rank: 1 },
-      { name: 'Анна', dolphins: 0, burpees: 0, flicks: 0, rank: 2 },
+      { name: 'Борис', dolphins: 1, burpees: 0, flicks: 0, reefBest: 0, rank: 1 },
+      { name: 'Анна', dolphins: 0, burpees: 0, flicks: 0, reefBest: 0, rank: 2 },
     ],
     token: undefined,
   });
@@ -162,6 +162,7 @@ test('existing SQLite accounts, sessions and clicks survive the roulette migrati
       assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM click_resets').first().count, 0);
       assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM duels').first().count, 0);
       assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM chat_messages').first().count, 0);
+      assert.equal(DB.prepare('SELECT COUNT(*) AS count FROM reef_scores').first().count, 0);
     } finally {
       DB.close();
     }
@@ -230,8 +231,8 @@ test('three daily refills charge each player once per reset and show burpees alo
   assert.equal(guest.clickResets, undefined);
   assert.equal(guest.total, 4);
   assert.deepEqual(guest.leaderboard, [
-    { name: 'Рита', dolphins: 4, burpees: 30, flicks: 0, rank: 1 },
-    { name: 'Игорь', dolphins: 0, burpees: 0, flicks: 0, rank: 2 },
+    { name: 'Рита', dolphins: 4, burpees: 30, flicks: 0, reefBest: 0, rank: 1 },
+    { name: 'Игорь', dolphins: 0, burpees: 0, flicks: 0, reefBest: 0, rank: 2 },
   ]);
   const tomorrow = start + day;
   assert.equal((await reset({ time: tomorrow })).status, 409);
@@ -363,4 +364,37 @@ test('chat messages are limited to signed-in players and incremental reads prese
   assert.equal(backlog.length, 50);
   assert.equal(backlog[0].sequence, 5);
   assert.equal(backlog.at(-1).sequence, 54);
+});
+
+test('reef scores are calculated on the server and survive restarts of the round', async (t) => {
+  const { send, DB } = fixture(t);
+  const alice = (await send('enter', { data: { name: 'Алиса' } })).token;
+  const bob = (await send('enter', { data: { name: 'Борис' } })).token;
+  const act = (token, data) => send('reef', { token, data });
+  assert.equal((await act(undefined, { action: 'open' })).status, 401);
+  const opened = await act(alice, { action: 'open' });
+  assert.equal(opened.round.score, 0);
+  assert.equal(opened.round.board.filter(value => value === 2).length, 2);
+  assert.equal((await act(alice, { action: 'open' })).round.revision, 0);
+
+  const board = Array(20).fill(0);
+  board[0] = board[1] = 2;
+  DB.prepare('UPDATE reef_scores SET board = ?').bind(JSON.stringify(board)).run();
+  const options = { action: 'move', direction: 'left', revision: 0, score: 90000, best: 90000 };
+  const duplicate = await Promise.all([act(alice, options), act(alice, options)]);
+  const [accepted] = duplicate.filter(result => result.status === 200);
+  assert.equal(duplicate.filter(result => result.status === 409).length, 1);
+  assert.equal(accepted.round.board[0], 4);
+  assert.equal(accepted.round.score, 4);
+  assert.equal(accepted.round.best, 4);
+  assert.equal((await act(alice, { action: 'open' })).round.score, 4);
+  assert.equal((await act(bob, { action: 'open' })).round.best, 0);
+
+  const reset = await act(alice, { action: 'restart', revision: accepted.round.revision });
+  assert.equal(reset.round.score, 0);
+  assert.equal(reset.round.best, 4);
+  const stats = await send('state', { token: alice });
+  assert.equal(stats.player.reefBest, 4);
+  assert.equal(stats.total, 0);
+  assert.equal((await send('state')).leaderboard.find(row => row.name === 'Алиса').reefBest, 4);
 });

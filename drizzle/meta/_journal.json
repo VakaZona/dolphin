@@ -6,6 +6,7 @@
     { "idx": 1, "version": "6", "when": 1796241000000, "tag": "0001_roulette", "breakpoints": true },
     { "idx": 2, "version": "6", "when": 1796242000000, "tag": "0002_click_resets", "breakpoints": true },
     { "idx": 3, "version": "6", "when": 1796243000000, "tag": "0003_duels", "breakpoints": true },
-    { "idx": 4, "version": "6", "when": 1796244000000, "tag": "0004_chat", "breakpoints": true }
+    { "idx": 4, "version": "6", "when": 1796244000000, "tag": "0004_chat", "breakpoints": true },
+    { "idx": 5, "version": "6", "when": 1796245000000, "tag": "0005_reef_scores", "breakpoints": true }
   ]
 }

@@ -1,4 +1,5 @@
 import { duelQuery, duelView, playDuel } from './duels.mjs';
+import { playReefForPlayer } from './reef.mjs';
 
 const DAY = 86_400_000;
 const SESSION_AGE = 30 * DAY;
@@ -128,10 +129,12 @@ async function gameState(db, id, now) {
     db.prepare(`
       SELECT id, name, clicks, joined_ms, day_index, day_clicks,
         CAST(clicks / ? AS INTEGER) + roulette_delta AS dolphins,
+        coalesce(r.best, 0) AS reef_best,
         (SELECT coalesce(sum(burpees), 0) FROM click_resets WHERE player_id = p.id) AS burpees,
         (SELECT count(*) FROM duels AS d WHERE d.status = 'finished' AND d.winner_id <> p.id
           AND (d.challenger_id = p.id OR d.opponent_id = p.id)) AS flicks
-      FROM players AS p ORDER BY dolphins DESC, clicks DESC, joined_ms ASC, id ASC
+      FROM players AS p LEFT JOIN reef_scores AS r ON r.player_id = p.id
+      ORDER BY dolphins DESC, clicks DESC, joined_ms ASC, id ASC
     `).bind(CLICKS_PER_DOLPHIN),
     db.prepare(`
       SELECT p.name, s.color, s.landed, s.bet, s.payout
@@ -145,7 +148,7 @@ async function gameState(db, id, now) {
   `).bind(id, now, DAY));
   const [{ results }, { results: history }, duel, finished, personal] = await db.batch(statements);
   const leaderboard = results.map((row, i) => ({
-    name: row.name, dolphins: row.dolphins, burpees: row.burpees, flicks: row.flicks, rank: i + 1,
+    name: row.name, dolphins: row.dolphins, burpees: row.burpees, flicks: row.flicks, reefBest: row.reef_best, rank: i + 1,
     ...(id ? { self: row.id === id } : {}),
   }));
   const team = {
@@ -158,7 +161,8 @@ async function gameState(db, id, now) {
   const { used } = personal.results[0];
   return {
     ...team,
-    player: { name: player.name, clicks: player.clicks, dolphins: player.dolphins, burpees: player.burpees, flicks: player.flicks, rank: leaderboard.find(row => row.self).rank },
+    player: { name: player.name, clicks: player.clicks, dolphins: player.dolphins, burpees: player.burpees,
+      flicks: player.flicks, reefBest: player.reef_best, rank: leaderboard.find(row => row.self).rank },
     duel: duelView(duel.results[0], id, now),
     lastDuel: duelView(finished.results[0], id, now),
     remaining: DAILY_CLICKS - (player.day_index === dayIndex ? player.day_clicks : 0),
@@ -311,6 +315,10 @@ export async function api(request, env, now = Date.now(), ip = 'local') {
     .bind(hash, now).first();
   if (pathname === '/api/state' && request.method === 'GET') return json(await gameState(db, session?.player_id, now));
   if (!session) return json({ error: 'Войдите, чтобы продолжить.' }, 401);
+  if (pathname === '/api/reef' && request.method === 'POST') {
+    const result = await playReefForPlayer(db, session.player_id, await body(request));
+    return result.error ? json({ error: result.error }, result.status) : json(result);
+  }
   if (pathname === '/api/chat' && request.method === 'GET') return readChat(db, url.searchParams.get('after'));
   if (pathname === '/api/chat' && request.method === 'POST') return postChat(db, session.player_id, request, now);
   if (pathname === '/api/clicks' && request.method === 'POST') return click(db, session.player_id, request, now);

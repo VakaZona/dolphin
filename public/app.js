@@ -1,4 +1,5 @@
 import { createChat } from './chat.js';
+import { createReef } from './reef.js';
 
 const $ = (id) => document.getElementById(id);
 const number = new Intl.NumberFormat('ru-RU');
@@ -41,6 +42,7 @@ let wheelTurn = 0;
 let dueling = false;
 let duelTargets = '';
 const chat = createChat({ request, batchId });
+const reef = createReef({ request, onBest: refresh, onSessionExpired: showGuest });
 
 async function request(path, data) {
   const options = data === undefined ? {} : {
@@ -73,57 +75,80 @@ function promptPin(active) {
   if (!active) pinInput.value = '';
 }
 
-function renderTeam() {
-  if (!team) return;
-  const { total, leaderboard } = team;
-  $('team-total').textContent = number.format(total);
+const leaderboardMetrics = [
+  { key: 'dolphins', label: 'Дельфины', short: 'Дельф.', icon: '🐬' },
+  { key: 'burpees', label: 'Берпи', icon: '💪' },
+  { key: 'flicks', label: 'Щелбаны', short: 'Щелб.', icon: '🤏' },
+  { key: 'reefBest', label: 'Риф', icon: '🏆' },
+];
+let leaderboardSnapshot;
+
+function renderLeaderboard(leaderboard) {
+  const snapshot = JSON.stringify([Boolean(state), leaderboard]);
+  if (snapshot === leaderboardSnapshot) return;
+  leaderboardSnapshot = snapshot;
   $('player-count').textContent = number.format(leaderboard.length);
   $('player-count').hidden = false;
   $('board-empty').textContent = 'Пока нет игроков.';
   $('board-empty').hidden = leaderboard.length > 0;
   $('leaderboard').hidden = leaderboard.length === 0;
-  const rows = leaderboard.map(({ name, dolphins, burpees, flicks, rank, self }) => {
+  const rows = leaderboard.map((player) => {
+    const { name, dolphins, rank, self } = player;
     const row = document.createElement('li');
     const ownRow = Boolean(state && self);
     row.classList.toggle('self', ownRow);
     const place = document.createElement('span');
     place.className = 'place';
     place.textContent = number.format(rank);
-    const identity = document.createElement('span');
+    const identity = document.createElement('div');
     identity.className = 'player-name';
     identity.textContent = name + (ownRow ? ' (ты)' : '');
     const title = document.createElement('small');
     title.className = 'leader-title';
     title.textContent = titleFor(dolphins).name;
     identity.append(title);
-    const score = document.createElement('strong');
-    score.className = 'player-score';
-    score.textContent = number.format(dolphins) + ' 🐬';
-    const reps = document.createElement('small');
-    reps.className = 'player-burpees';
-    reps.title = 'Личные берпи';
-    reps.textContent = number.format(burpees) + ' ';
-    const icon = document.createElement('span');
-    icon.setAttribute('role', 'img');
-    icon.setAttribute('aria-label', 'берпи');
-    icon.textContent = '💪';
-    reps.append(icon);
-    const flickCount = document.createElement('small');
-    flickCount.className = 'player-flicks';
-    flickCount.title = 'Щелбаны';
-    flickCount.textContent = number.format(flicks) + ' ';
-    const flickIcon = document.createElement('span');
-    flickIcon.setAttribute('role', 'img');
-    flickIcon.setAttribute('aria-label', 'щелбаны');
-    flickIcon.textContent = '🤏';
-    flickCount.append(flickIcon);
-    const totals = document.createElement('span');
+
+    const totals = document.createElement('dl');
     totals.className = 'player-totals';
-    totals.append(score, reps, flickCount);
+    for (const { key, label, short, icon } of leaderboardMetrics) {
+      const entry = document.createElement('div');
+      entry.className = 'player-metric';
+      entry.dataset.stat = key;
+      const term = document.createElement('dt');
+      if (short) {
+        const full = document.createElement('span');
+        full.className = 'metric-full';
+        full.textContent = label;
+        const abbreviation = document.createElement('span');
+        abbreviation.className = 'metric-short';
+        abbreviation.setAttribute('aria-hidden', 'true');
+        abbreviation.textContent = short;
+        term.append(full, abbreviation);
+      } else {
+        term.textContent = label;
+      }
+      if (key === 'reefBest') term.title = 'Лучший счёт в Дельфиньем рифе';
+      const value = document.createElement('dd');
+      const symbol = document.createElement('span');
+      symbol.className = 'metric-icon';
+      symbol.setAttribute('aria-hidden', 'true');
+      symbol.textContent = icon;
+      const amount = document.createElement('strong');
+      amount.textContent = number.format(player[key]);
+      value.append(symbol, amount);
+      entry.append(term, value);
+      totals.append(entry);
+    }
     row.append(place, identity, totals);
     return row;
   });
   $('leaderboard').replaceChildren(...rows);
+}
+
+function renderTeam() {
+  if (!team) return;
+  $('team-total').textContent = number.format(team.total);
+  renderLeaderboard(team.leaderboard);
   const { history, colors } = team.roulette;
   const options = $('roulette-options');
   if (!options.childElementCount) {
@@ -220,6 +245,7 @@ function applyState(data) {
   if (data.player) {
     state = data;
     chat.setPlayer(data.player.name);
+    reef.setPlayer(data.player.name, data.player.reefBest);
     skew = data.serverNow - Date.now();
     $('account-name').textContent = data.player.name;
   } else if (state) {
@@ -233,6 +259,7 @@ function applyState(data) {
 function showGuest() {
   state = undefined;
   chat.setPlayer(null);
+  reef.setPlayer(null);
   pending = 0;
   batch = undefined;
   wager = undefined;
