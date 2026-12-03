@@ -1,0 +1,11 @@
+{
+  "name": "timur-dolphin",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node --test"
+  }
+}

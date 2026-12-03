@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#181b3d">
+  <meta name="description" content="Собирайте дельфинчиков вместе и соревнуйтесь в командном рейтинге.">
+  <title>Дельфинчики — командный кликер</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body class="guest">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Дельфинчики, главная"><span class="brand-icon" aria-hidden="true"><img src="/dolphin-timur.webp" alt="" width="36" height="24"></span>Дельфинчики</a>
+      <div id="account" class="account" hidden><span id="account-name"></span><button id="logout" class="quiet" type="button">Выйти</button></div>
+      <span id="guest-label" class="top-label">Командный кликер</span>
+    </div>
+  </header>
+  <main>
+    <div class="intro">
+      <div><h1>Дельфинчики</h1><p>Кликай по дельфину и пополняй общий счёт Тимура.</p></div>
+      <div class="team-total"><span class="team-icon" aria-hidden="true">♆</span><div><span class="muted">Общий баланс</span><div class="team-score"><strong id="team-total">—</strong> <span>🐬</span></div></div></div>
+    </div>
+    <div class="layout">
+      <section class="arena panel" aria-label="Кликер">
+        <div class="arena-top">
+          <div class="personal-score"><div class="eyebrow">Личный баланс</div><div class="score"><strong id="my-total">—</strong><span> / 100 🐬</span></div></div>
+          <div id="status" class="status" hidden>
+            <div class="status-title"><span id="status-icon" aria-hidden="true"></span><strong id="status-name"></strong></div>
+            <p id="status-next" class="status-next"></p>
+          </div>
+        </div>
+        <div class="dolphin-stage">
+          <button id="dolphin" class="dolphin" type="button" aria-label="Кликнуть по дельфину">
+            <img src="/dolphin-timur.webp" alt="" width="960" height="640" draggable="false" fetchpriority="high">
+          </button>
+          <p id="arena-message" class="arena-message">Войди, чтобы начать собирать</p>
+          <div class="click-indicator" id="click-indicator" aria-hidden="true"></div>
+        </div>
+        <div class="arena-bottom">
+          <div class="meter-label"><span>До следующего дельфинчика</span><strong id="click-progress">0 / 20</strong></div>
+          <progress id="click-meter" value="0" max="20" aria-label="Прогресс до следующего дельфинчика"></progress>
+        </div>
+      </section>
+      <section class="panel side-panel" id="entry">
+        <div class="panel-heading"><div class="section-icon" aria-hidden="true">✦</div><h2 id="entry-title">Вход в игру</h2></div>
+        <p id="entry-description">Введи своё имя на русском. При первом входе мы выдадим пароль из 6 цифр.</p>
+        <form id="entry-form">
+          <label for="name">Твоё имя</label>
+          <input id="name" name="name" type="text" placeholder="Например, Анна Волкова" autocomplete="username" required minlength="2" maxlength="40">
+          <div id="pin-field" hidden>
+            <label for="pin">Твой пароль</label>
+            <input id="pin" name="pin" type="password" placeholder="6 цифр" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="current-password">
+          </div>
+          <button type="submit" class="primary" id="enter">Продолжить</button>
+          <button type="button" class="quiet change-name" id="change-name" hidden>Изменить имя</button>
+        </form>
+        <p class="feedback" id="entry-feedback" role="status" hidden></p>
+      </section>
+
+      <section class="panel side-panel" id="daily" hidden aria-labelledby="daily-title">
+        <div class="panel-heading"><div class="section-icon lemon" aria-hidden="true">ϟ</div><h2 id="daily-title">Запас кликов</h2></div>
+        <div class="daily-count"><strong id="daily-left"></strong><span id="daily-max"></span></div>
+        <progress id="daily-meter" value="0" aria-label="Оставшиеся клики на сегодня"></progress>
+        <p id="reset-time">Запас обновляется раз в 24 часа.</p>
+      </section>
+
+      <section id="roulette" class="panel side-panel" aria-labelledby="roulette-title">
+        <div class="panel-heading"><div class="section-icon lemon" aria-hidden="true">◉</div><h2 id="roulette-title">Дельфинья рулетка</h2></div>
+        <div class="roulette-stage">
+          <div class="wheel-frame" aria-hidden="true"><div id="roulette-wheel" class="roulette-wheel"></div></div>
+          <div>
+            <p id="roulette-hint">Рулетка открывается от 5 🐬 на личном балансе.</p>
+            <p id="roulette-result" class="roulette-result" role="status" hidden></p>
+          </div>
+        </div>
+        <form id="roulette-form">
+          <fieldset id="roulette-controls" disabled>
+            <legend>Ставка на цвет</legend>
+            <div class="roulette-options" id="roulette-options"></div>
+            <div class="bet-controls">
+              <label for="roulette-bet">Ставка в 🐬<input id="roulette-bet" type="number" inputmode="numeric" min="1" step="1" value="1" required></label>
+              <button type="submit" id="roulette-submit" class="primary" disabled>Крутить</button>
+            </div>
+          </fieldset>
+        </form>
+      </section>
+
+      <section class="panel side-panel board" aria-labelledby="board-title">
+        <div class="panel-heading"><div class="section-icon peach" aria-hidden="true">★</div><h2 id="board-title">Таблица лидеров</h2><span id="player-count" class="player-count" hidden></span></div>
+        <p id="board-empty">Загружаем рейтинг…</p>
+        <ol id="leaderboard" hidden aria-label="Игроки по вкладу"></ol>
+      </section>
+
+      <section class="panel side-panel roulette-feed" aria-labelledby="roulette-feed-title">
+        <div class="panel-heading"><div class="section-icon peach" aria-hidden="true">≋</div><h2 id="roulette-feed-title">Лента рулетки</h2></div>
+        <p id="roulette-empty">Пока никто не крутил рулетку.</p>
+        <ol id="roulette-history" hidden aria-label="Последние вращения"></ol>
+      </section>
+    </div>
+
+    <footer><span aria-hidden="true">♒</span><p>20 кликов за 1 дельфинчика<span class="dot"> · </span>До 20 дельфинчиков в день за клики</p></footer>
+    <p id="game-feedback" class="feedback global-feedback" role="status" hidden></p>
+  </main>
+
+  <dialog id="password-dialog" aria-labelledby="password-title">
+    <div class="section-icon" aria-hidden="true">◈</div>
+    <h2 id="password-title">Сохрани свой пароль</h2>
+    <p>В следующий раз он понадобится для входа с твоим именем. Здесь пароль показывается один раз.</p>
+    <output id="new-password" aria-label="Твой пароль"></output>
+    <div class="dialog-actions">
+      <button id="copy-password" type="button" class="quiet">Скопировать</button>
+      <button id="start-game" type="button" class="primary">Пароль сохранён</button>
+    </div>
+    <p class="feedback" id="copy-feedback" role="status" hidden></p>
+  </dialog>
+</body>
+</html>
